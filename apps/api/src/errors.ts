@@ -41,3 +41,12 @@ export class UnauthorizedError extends ApiError {
     super(401, code, message);
   }
 }
+
+export class ServiceUnavailableError extends ApiError {
+  readonly retryAfterSeconds: number;
+
+  constructor(code: string, message: string, retryAfterSeconds = 15, details?: unknown) {
+    super(503, code, message, details);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}

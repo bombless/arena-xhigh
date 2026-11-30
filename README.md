@@ -10,9 +10,9 @@ An open, reproducible human preference benchmark comparing **HyperFrames** mathe
 
 ## Architecture
 
-- **`packages/shared` (`@hma/shared`)**: Shared Zod schemas, API contracts, Prompt `v1.0.0` spec, and deterministic Elo engine.
-- **`apps/api` (`@hma/api`)**: Fastify v5 + TypeScript REST API (`/api/v1`), HTTP Range video streaming (`/media`), rate limiting, CORS, and `better-sqlite3` (WAL mode + foreign keys + synchronous transactions).
-- **`apps/web` (`@hma/web`)**: React 19 + Vite + Tailwind CSS v4 + Recharts static frontend (deployable to GitHub Pages) featuring synchronized side-by-side 16:9 players, keyboard voting shortcuts (`1`/`2`/`3`/`4`/`S`/`Space`/`R`/`N`), Dark/Light theme, Leaderboard, Statistics charts, Battle History, Methodology, and Open Data Exports.
+- **`packages/shared` (`@hma/shared`)**: Shared Zod schemas, API contracts, dynamic pool sampling math, Prompt `v1.0.0` spec, and deterministic Elo engine.
+- **`apps/api` (`@hma/api`)**: Fastify v5 + TypeScript REST API (`/api` & `/api/v1`), OpenRouter + Kaggle source catalog sync, canonical alias registry, weighted fair sampler, recoverable outbox generation worker, isolated HyperFrames CLI renderer, HTTP Range video streaming (`/media`), rate limiting, CORS, and `better-sqlite3` (WAL mode + foreign keys + versioned migrations).
+- **`apps/web` (`@hma/web`)**: React 19 + Vite + Tailwind CSS v4 + Recharts static frontend (deployable to GitHub Pages) featuring refresh-persistent side-by-side 16:9 battles (`POST /api/battles` + `GET /api/battles/:id`), `pool_not_ready` waiting UI, keyboard voting shortcuts (`1`/`2`/`3`/`4`/`S`/`Space`/`R`/`N`), Dark/Light theme, Leaderboard, Statistics charts, Battle History, Methodology, Open Data Exports, and a bearer-token-gated Operator Console (`#admin`).
 - **`scripts/`**: Offline CLI pipelines for model generation (`scripts/generate/`), isolated HyperFrames rendering + `ffprobe` spec checking (`scripts/render/`), bundle importing (`scripts/import/`), Elo recomputation, demo seeding, and de-identified CSV/JSON export (`scripts/export/`).
 
 ---

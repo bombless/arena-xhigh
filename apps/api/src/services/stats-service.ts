@@ -546,15 +546,15 @@ export function getMethodology(
     },
     disclosures: {
       blindTestingNote:
-        'Visitors compare side-by-side videos without knowing model identities, with randomized A/B side placement and opaque video filenames. Because project maintainers generate and import videos offline, this is a single-blind evaluation rather than strict double-blind.',
+        'Visitors compare side-by-side videos without knowing model identities, with randomized 50/50 A/B placement and opaque ULID video URLs. Public battle payloads strip model IDs, provider IDs, generation IDs, and source paths. Because project maintainers operate generation workers, this is a single-blind evaluation rather than strict double-blind.',
       sampleSizeWarning:
-        'Early-stage personal preference evaluations have small sample sizes. Elo rankings fluctuate strongly at low vote counts and must not be interpreted as objective mathematical ability or universal population preference.',
+        'Early-stage personal preference evaluations and dynamic pool rollouts have small sample sizes (initial pool target: 10 ready videos across distinct models; low-sample threshold: 10 scored matches). Elo rankings fluctuate strongly at low vote counts and must not be interpreted as objective mathematical capability.',
       privacyNote:
-        'No user registration is required. An anonymous voter token stored in browser localStorage is salted and hashed on the server before storage; it is a lightweight duplicate-reduction aid rather than strong sybil protection. Public CSV/JSON exports omit voter hashes, idempotency keys, and IP addresses.',
+        'No user registration is required. An anonymous voter token stored in browser localStorage is salted and HMAC-SHA256 hashed on the server before storage. Public CSV/JSON exports omit voter hashes, idempotency keys, IP addresses, API credentials, and server filesystem paths.',
       affiliationDisclaimer:
-        'Harmonic Mean Arena is an independent open-source project inspired by anonymous video preference arenas such as Code2Video Arena. It is not affiliated with, endorsed by, or sponsored by Kaggle, HeyGen, or any model provider.',
+        'Harmonic Mean Arena is an independent open-source project inspired by anonymous video preference arenas such as Code2Video Arena. Candidate model eligibility intersects API catalog availability and configured Kaggle benchmark leaderboards, while Kaggle rankings are NEVER mixed into Arena Elo ratings. Not affiliated with, endorsed by, or sponsored by Kaggle, HeyGen, or any model provider.',
       hyperframesAttribution:
-        'Video compositions are generated as HyperFrames projects and rendered deterministically via the open-source HyperFrames CLI (heygen-com/hyperframes), licensed under Apache-2.0.',
+        'Video compositions are generated asynchronously as HyperFrames HTML/CSS/JS projects, statically linted and rendered deterministically via isolated HyperFrames CLI workers (heygen-com/hyperframes, Apache-2.0) under fixed render_profile_version settings.',
     },
   };
 }

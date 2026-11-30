@@ -4,23 +4,37 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   EyeOff,
-  Film,
   FlaskConical,
+  Hourglass,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   RotateCcw,
+  Scale,
   SkipForward,
   Sparkles,
   ThumbsDown,
-  Scale,
 } from 'lucide-react';
-import type { AnonymousVideo, DatasetScope, SubmitVoteResponse, VoteChoice } from '@hma/shared';
+import type {
+  BattlePayload,
+  BattleVideoSlot,
+  DatasetScope,
+  PoolNotReadyResponse,
+  SubmitVoteResponse,
+  VoteChoice,
+} from '@hma/shared';
 import { apiClient, ApiClientError, resolveMediaUrl } from '../lib/api';
-import { useArenaQuery } from '../lib/useArenaQuery';
-import { createIdempotencyKey } from '../lib/voter';
-import { EmptyStateCard, ErrorBanner, LoadingPanel } from './StatusViews';
+import {
+  clearSavedBattleId,
+  createBattleRequestKey,
+  createIdempotencyKey,
+  getSavedBattleId,
+  setSavedBattleId,
+} from '../lib/voter';
+import { ErrorBanner, LoadingPanel } from './StatusViews';
 
 interface ArenaViewProps {
   scope: DatasetScope;
@@ -32,7 +46,7 @@ interface ArenaViewProps {
 
 interface VideoSlotProps {
   side: 'A' | 'B';
-  video: AnonymousVideo;
+  video: BattleVideoSlot;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   loop: boolean;
   playbackRate: number;
@@ -62,7 +76,7 @@ function VideoSlotCard({
 }: VideoSlotProps) {
   const [buffering, setBuffering] = useState(true);
   const [mediaError, setMediaError] = useState<string | null>(null);
-  const src = resolveMediaUrl(video.url);
+  const src = resolveMediaUrl(video.videoUrl);
 
   useEffect(() => {
     if (videoRef.current) {
@@ -185,6 +199,95 @@ function VideoSlotCard({
   );
 }
 
+function PoolNotReadyPanel({
+  payload,
+  scope,
+  countdown,
+  onRetry,
+  onSwitchScope,
+}: {
+  payload: PoolNotReadyResponse;
+  scope: DatasetScope;
+  countdown: number;
+  onRetry: () => void;
+  onSwitchScope: (scope: DatasetScope) => void;
+}) {
+  const pct = Math.min(
+    100,
+    Math.round((payload.meta.readyVideos / Math.max(1, payload.meta.requiredVideos)) * 100),
+  );
+
+  return (
+    <div className="surface-card rounded-2xl p-6 sm:p-10">
+      <div className="mx-auto max-w-2xl text-center">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-teal-500/30 bg-teal-500/12 text-teal-400">
+          <Hourglass className="h-6 w-6" />
+        </div>
+
+        <h2 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+          {scope === 'real'
+            ? 'Initial Model Render Pool Is Warming Up'
+            : 'Demo Sandbox Pool Not Seeded Yet'}
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+          {payload.message} Harmonic Mean Arena waits until verified cross-model renders are ready
+          and never substitutes fake clips for real model outputs.
+        </p>
+
+        <div className="mt-6 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-4 text-left">
+          <div className="flex items-center justify-between text-xs font-medium">
+            <span className="text-[var(--text-secondary)]">Ready Video Pool Progress</span>
+            <span className="font-mono-tabular text-[var(--text-primary)]">
+              {payload.meta.readyVideos} / {payload.meta.requiredVideos} ready ·{' '}
+              {payload.meta.distinctReadyModels} distinct models
+            </span>
+          </div>
+          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+            <div
+              className="h-full rounded-full bg-teal-400 transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+            <span>
+              Queued / rendering jobs:{' '}
+              <span className="font-mono-tabular text-[var(--text-secondary)]">
+                {payload.meta.pendingJobs}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono-tabular">
+              <Clock className="h-3 w-3" />
+              Auto-rechecking in {countdown}s
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-teal-400"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Check Pool Now
+          </button>
+
+          {scope === 'real' && payload.meta.demoAvailable && (
+            <button
+              type="button"
+              onClick={() => onSwitchScope('demo')}
+              className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-sm font-medium text-amber-300 transition hover:bg-amber-500/25"
+            >
+              <FlaskConical className="h-4 w-4" />
+              Preview Demo Sandbox ({payload.meta.totalDemoVotes} demo votes)
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ArenaView({
   scope,
   voterToken,
@@ -192,21 +295,15 @@ export function ArenaView({
   onVoteRecorded,
   isOffline,
 }: ArenaViewProps) {
-  const {
-    data,
-    loading,
-    error: fetchError,
-    reload,
-  } = useArenaQuery(
-    () => apiClient.fetchNextBattle(scope, voterToken),
-    [scope, voterToken],
-    'Could not connect to the Arena API server.',
-  );
-
+  const [battle, setBattle] = useState<BattlePayload | null>(null);
+  const [poolNotReady, setPoolNotReady] = useState<PoolNotReadyResponse | null>(null);
+  const [countdown, setCountdown] = useState<number>(15);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [voteResult, setVoteResult] = useState<SubmitVoteResponse | null>(null);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>('');
+  const [voteIdempotencyKey, setVoteIdempotencyKey] = useState<string>('');
   const [rubricOpen, setRubricOpen] = useState(false);
 
   // Synchronized playback state
@@ -217,14 +314,93 @@ export function ArenaView({
   const [playbackRate, setPlaybackRate] = useState(1);
   const [progressRatio, setProgressRatio] = useState(0);
 
+  const loadBattle = useCallback(
+    async (forceCreateNew: boolean) => {
+      setLoading(true);
+      setFetchError(null);
+      setActionError(null);
+      setPoolNotReady(null);
+      setIsPlayingBoth(false);
+      setProgressRatio(0);
+
+      try {
+        if (!forceCreateNew) {
+          const savedId = getSavedBattleId(scope);
+          if (savedId) {
+            try {
+              const restored = await apiClient.fetchBattleById(savedId);
+              if (restored.isDemo === (scope === 'demo') && restored.status !== 'skipped') {
+                setBattle(restored);
+                setVoteResult(restored.vote ?? null);
+                setVoteIdempotencyKey('');
+                setLoading(false);
+                return;
+              }
+            } catch {
+              clearSavedBattleId(scope);
+            }
+          }
+        } else {
+          clearSavedBattleId(scope);
+        }
+
+        const created = await apiClient.createBattle(
+          scope,
+          voterToken,
+          createBattleRequestKey(),
+        );
+        setSavedBattleId(scope, created.battleId);
+        setBattle(created);
+        setVoteResult(created.vote ?? null);
+        setVoteIdempotencyKey('');
+      } catch (err) {
+        if (err instanceof ApiClientError && err.code === 'pool_not_ready' && err.poolNotReady) {
+          setBattle(null);
+          setPoolNotReady(err.poolNotReady);
+          setCountdown(err.poolNotReady.retryAfterSeconds || 15);
+        } else {
+          const msg =
+            err instanceof ApiClientError
+              ? err.message
+              : 'Could not connect to the Arena API server.';
+          setFetchError(msg);
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [scope, voterToken],
+  );
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) {
+        void loadBattle(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadBattle]);
+
+  useEffect(() => {
+    if (!poolNotReady) return;
+    const timer = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          void loadBattle(true);
+          return poolNotReady.retryAfterSeconds || 15;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [poolNotReady, loadBattle]);
+
   const loadNextBattle = useCallback(() => {
-    setActionError(null);
-    setVoteResult(null);
-    setIsPlayingBoth(false);
-    setProgressRatio(0);
-    setIdempotencyKey('');
-    reload();
-  }, [reload]);
+    void loadBattle(true);
+  }, [loadBattle]);
 
   const togglePlayBoth = useCallback(async () => {
     const a = videoARef.current;
@@ -277,16 +453,15 @@ export function ArenaView({
 
   const handleVote = useCallback(
     async (choice: VoteChoice) => {
-      const battle = data?.battle;
       if (!battle || submitting || voteResult) return;
       setSubmitting(true);
       setActionError(null);
-      const key = idempotencyKey || createIdempotencyKey(battle.id);
-      if (!idempotencyKey) {
-        setIdempotencyKey(key);
+      const key = voteIdempotencyKey || createIdempotencyKey(battle.battleId);
+      if (!voteIdempotencyKey) {
+        setVoteIdempotencyKey(key);
       }
       try {
-        const res = await apiClient.submitVote(battle.id, {
+        const res = await apiClient.submitVote(battle.battleId, {
           choice,
           voterToken,
           idempotencyKey: key,
@@ -303,16 +478,15 @@ export function ArenaView({
         setSubmitting(false);
       }
     },
-    [data, idempotencyKey, onVoteRecorded, submitting, voteResult, voterToken],
+    [battle, onVoteRecorded, submitting, voteIdempotencyKey, voteResult, voterToken],
   );
 
   const handleSkip = useCallback(async () => {
-    const battle = data?.battle;
     if (!battle || submitting || voteResult) return;
     setSubmitting(true);
     setActionError(null);
     try {
-      await apiClient.skipBattle(battle.id, { voterToken });
+      await apiClient.skipBattle(battle.battleId, { voterToken });
       loadNextBattle();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : 'Unable to skip this matchup.';
@@ -320,7 +494,7 @@ export function ArenaView({
     } finally {
       setSubmitting(false);
     }
-  }, [data, loadNextBattle, submitting, voteResult, voterToken]);
+  }, [battle, loadNextBattle, submitting, voteResult, voterToken]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -336,7 +510,7 @@ export function ArenaView({
       }
 
       if (e.code === 'Space') {
-        if (data?.battle) {
+        if (battle) {
           e.preventDefault();
           void togglePlayBoth();
         }
@@ -344,7 +518,7 @@ export function ArenaView({
       }
 
       if (e.key === 'r' || e.key === 'R') {
-        if (data?.battle) {
+        if (battle) {
           e.preventDefault();
           void restartBoth();
         }
@@ -359,7 +533,7 @@ export function ArenaView({
         return;
       }
 
-      if (!data?.battle || submitting) return;
+      if (!battle || submitting) return;
 
       if (e.key === '1') {
         e.preventDefault();
@@ -382,7 +556,7 @@ export function ArenaView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    data,
+    battle,
     handleSkip,
     handleVote,
     loadNextBattle,
@@ -393,8 +567,15 @@ export function ArenaView({
   ]);
 
   const error = actionError ?? fetchError;
-  const cumulativeVotes =
-    scope === 'demo' ? (data?.meta.totalDemoVotes ?? 0) : (data?.meta.totalOfficialVotes ?? 0);
+  const cumulativeVotes = battle
+    ? scope === 'demo'
+      ? battle.meta.totalDemoVotes
+      : battle.meta.totalOfficialVotes
+    : poolNotReady
+      ? scope === 'demo'
+        ? poolNotReady.meta.totalDemoVotes
+        : poolNotReady.meta.totalOfficialVotes
+      : 0;
 
   return (
     <div className="space-y-5">
@@ -403,7 +584,7 @@ export function ArenaView({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
-                Prompt {data?.battle?.promptVersion ?? 'v1.0.0'}
+                Prompt {battle?.promptVersion ?? 'v1.0.0'}
               </span>
               <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-xs text-[var(--text-muted)]">
                 H(a, b) = 2ab / (a + b)
@@ -413,7 +594,7 @@ export function ArenaView({
               </span>
             </div>
             <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-2xl">
-              {data?.battle?.promptTitle ?? 'Geometric Explanation of the Harmonic Mean'}
+              {battle?.promptTitle ?? 'Geometric Explanation of the Harmonic Mean'}
             </h1>
             <p className="max-w-3xl text-sm leading-relaxed text-[var(--text-secondary)]">
               Watch both anonymous HyperFrames animations carefully and judge which video more
@@ -475,45 +656,27 @@ export function ArenaView({
         )}
       </section>
 
-      {error && <ErrorBanner isOffline={isOffline} message={error} onRetry={loadNextBattle} />}
-
-      {loading && <LoadingPanel label="Selecting a randomized anonymous matchup..." />}
-
-      {!loading && !fetchError && data && !data.battle && (
-        <EmptyStateCard
-          icon={<Film className="h-6 w-6" />}
-          title={
-            scope === 'real' ? 'No Official Model Renders Ready Yet' : 'Demo Sandbox Is Not Seeded'
-          }
-          description={
-            data.emptyReason ??
-            'Import at least two distinct active models with HyperFrames-rendered MP4s for the active prompt to begin blind voting.'
-          }
-          action={
-            <>
-              {scope === 'real' && data.meta.demoAvailable && (
-                <button
-                  type="button"
-                  onClick={() => onSwitchScope('demo')}
-                  className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-sm font-medium text-amber-300 transition hover:bg-amber-500/25"
-                >
-                  <FlaskConical className="h-4 w-4" />
-                  Preview Demo Sandbox ({data.meta.totalDemoVotes} demo votes)
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={loadNextBattle}
-                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
-              >
-                Refresh Pool
-              </button>
-            </>
-          }
+      {error && (
+        <ErrorBanner
+          isOffline={isOffline}
+          message={error}
+          onRetry={() => void loadBattle(false)}
         />
       )}
 
-      {!loading && data?.battle && (
+      {loading && <LoadingPanel label="Loading blind matchup from verified video pool..." />}
+
+      {!loading && !fetchError && poolNotReady && (
+        <PoolNotReadyPanel
+          payload={poolNotReady}
+          scope={scope}
+          countdown={countdown}
+          onRetry={() => void loadBattle(true)}
+          onSwitchScope={onSwitchScope}
+        />
+      )}
+
+      {!loading && battle && (
         <>
           <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -586,9 +749,9 @@ export function ArenaView({
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <VideoSlotCard
-              key={data.battle.videoA.id}
+              key={battle.videos.A.videoUrl}
               side="A"
-              video={data.battle.videoA}
+              video={battle.videos.A}
               videoRef={videoARef}
               loop={loop}
               playbackRate={playbackRate}
@@ -615,9 +778,9 @@ export function ArenaView({
             />
 
             <VideoSlotCard
-              key={data.battle.videoB.id}
+              key={battle.videos.B.videoUrl}
               side="B"
-              video={data.battle.videoB}
+              video={battle.videos.B}
               videoRef={videoBRef}
               loop={loop}
               playbackRate={playbackRate}
@@ -661,8 +824,8 @@ export function ArenaView({
                     </div>
                     <p className="mt-1 text-sm text-[var(--text-secondary)]">
                       {voteResult.eloUpdated
-                        ? 'Model Elo ratings and event log have been updated atomically in SQLite.'
-                        : 'Recorded as Both Bad — counted in quality statistics without updating Elo tie ratings.'}
+                        ? 'Model Elo ratings and exposure statistics have been updated atomically in SQLite.'
+                        : 'Recorded as Both Bad — counted in exposure and quality stats without updating Elo tie ratings.'}
                     </p>
                   </div>
                 </div>
@@ -761,8 +924,8 @@ export function ArenaView({
                   <Sparkles className="h-3.5 w-3.5 text-teal-400" />
                   <span>
                     Battle ID:{' '}
-                    <span className="font-mono-tabular">{data.battle.id.slice(-10)}</span> · Sides A
-                    &amp; B are randomized per matchup.
+                    <span className="font-mono-tabular">{battle.battleId.slice(-10)}</span> · Sides
+                    A &amp; B are randomized and preserved on page reload.
                   </span>
                 </div>
 

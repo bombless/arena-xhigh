@@ -50,6 +50,14 @@ REVEAL_AFTER_VOTE=true
 REVEAL_HISTORY_MODELS=true
 RATE_LIMIT_MAX=120
 VOTE_RATE_LIMIT_MAX=30
+WORKER_ENABLED=true
+INITIAL_POOL_SIZE=10
+TARGET_POOL_SIZE=20
+SOFT_POOL_CAP=30
+DAILY_JOB_LIMIT=30
+DAILY_BUDGET_USD=5.0
+OPENROUTER_API_KEY=<server-only-openrouter-key>
+KAGGLE_API_TOKEN=<optional-server-only-kaggle-token>
 ```
 
 ### Example systemd Unit (`/etc/systemd/system/harmonic-mean-arena.service`)

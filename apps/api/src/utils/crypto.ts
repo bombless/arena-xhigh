@@ -9,6 +9,10 @@ export function hashVoterToken(token: string, salt: string): string {
   return crypto.createHmac('sha256', salt).update(token).digest('hex');
 }
 
+export function sha256Text(content: string): string {
+  return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
 export function sha256File(filePath: string): string {
   const hash = crypto.createHash('sha256');
   const data = fs.readFileSync(filePath);

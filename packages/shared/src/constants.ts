@@ -7,8 +7,39 @@ export type VoteChoice = (typeof VOTE_CHOICES)[number];
 export const BATTLE_ACTIONS = ['A_WIN', 'B_WIN', 'TIE', 'BOTH_BAD', 'SKIP'] as const;
 export type BattleAction = (typeof BATTLE_ACTIONS)[number];
 
-export const GENERATION_STATUSES = ['queued', 'generated', 'rendered', 'failed'] as const;
+export const GENERATION_STATUSES = [
+  'queued',
+  'generating',
+  'generated',
+  'rendering',
+  'ready',
+  'rendered',
+  'failed',
+] as const;
 export type GenerationStatus = (typeof GENERATION_STATUSES)[number];
+
+export const JOB_STATUSES = ['queued', 'generating', 'rendering', 'ready', 'failed'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+export const CAPABILITY_STATUSES = [
+  'unchecked',
+  'passed',
+  'failed',
+  'temporarily_unavailable',
+] as const;
+export type CapabilityStatus = (typeof CAPABILITY_STATUSES)[number];
+
+export const ALIAS_MATCH_METHODS = ['manual', 'exact', 'normalized'] as const;
+export type AliasMatchMethod = (typeof ALIAS_MATCH_METHODS)[number];
+
+export const ALIAS_REVIEW_STATUSES = ['approved', 'pending', 'rejected'] as const;
+export type AliasReviewStatus = (typeof ALIAS_REVIEW_STATUSES)[number];
+
+export const SOURCE_TYPES = ['openrouter_catalog', 'kaggle_benchmark', 'manual_import'] as const;
+export type SourceType = (typeof SOURCE_TYPES)[number];
+
+export const VIDEO_POOL_STATUSES = ['ready', 'archived', 'disabled'] as const;
+export type VideoPoolStatus = (typeof VIDEO_POOL_STATUSES)[number];
 
 export const BATTLE_STATUSES = ['open', 'voted', 'skipped', 'disabled'] as const;
 export type BattleStatus = (typeof BATTLE_STATUSES)[number];
@@ -19,6 +50,30 @@ export type DatasetScope = (typeof DATASET_SCOPES)[number];
 export const DEFAULT_ELO_INITIAL_RATING = 1000;
 export const DEFAULT_ELO_K_FACTOR = 32;
 export const DEFAULT_MIN_SAMPLE_THRESHOLD = 10;
+
+export const SAMPLING_POLICY_VERSION = 'v1.0.0';
+export const DEFAULT_GENERATION_PROFILE_ID = 'hf-html-v1';
+export const DEFAULT_RENDER_PROFILE_VERSION = '1080p30-h264-silent-v1';
+
+export const DEFAULT_POOL_CONFIG = {
+  initialPoolSize: 10,
+  targetPoolSize: 20,
+  softPoolCap: 30,
+  newVideosPerBattle: 1,
+  globalRenderConcurrency: 1,
+  perModelGenerationConcurrency: 1,
+  maxGenerationRetries: 2,
+  maxPendingJobs: 10,
+  minimumModelBattles: 5,
+  newcomerBonusBattles: 5,
+  eloExplorationScale: 200,
+  maxEloExplorationFactor: 1.5,
+  dailyJobLimit: 30,
+  dailyBudgetUsd: 5,
+  perModelCooldownMinutes: 5,
+  jobLeaseSeconds: 300,
+  lowDiskThresholdBytes: 1024 * 1024 * 1024,
+} as const;
 
 export const DEFAULT_VIDEO_SPEC = {
   width: 1920,

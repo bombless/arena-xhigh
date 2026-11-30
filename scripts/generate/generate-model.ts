@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createOrGetModelRecord, createUlid, loadConfig, nowIso, openDatabase } from '@hma/api';
+import {
+  createOrGetModelRecord,
+  createUlid,
+  loadConfig,
+  nowIso,
+  openDatabase,
+  sha256Text,
+} from '@hma/api';
 import { PROMPT_V1 } from '@hma/shared';
 
 interface CliArgs {
@@ -199,11 +206,14 @@ async function main() {
 
     const sourcePath = path.join(outDir, 'index.html');
     fs.writeFileSync(sourcePath, html, 'utf8');
+    const sourceHash = sha256Text(html);
 
     db.prepare(
       `INSERT INTO generations (
-        id, model_id, prompt_id, provider_request_id, parameters_json, raw_output_path, source_path, status, error_message, is_demo, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'generated', ?, 0, ?)`,
+        id, model_id, prompt_id, provider_request_id, parameters_json, raw_output_path, source_path,
+        status, error_message, is_demo, canonical_model_id, provider_model_id, prompt_version,
+        generation_profile_id, source_hash, render_profile_version, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'generated', ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       generationId,
       modelResult.id,
@@ -213,6 +223,12 @@ async function main() {
       path.relative(process.cwd(), rawPath),
       path.relative(process.cwd(), sourcePath),
       warnings.length > 0 ? warnings.join(' | ') : null,
+      args.modelId,
+      args.modelId,
+      args.promptVersion,
+      config.generationProfileId,
+      sourceHash,
+      config.renderProfileVersion,
       nowIso(),
     );
 

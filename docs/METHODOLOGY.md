@@ -4,13 +4,15 @@
 
 Harmonic Mean Arena measures human preferences over animated mathematical explanations produced by different language models using **HyperFrames** under identical prompts and output specifications.
 
-## 2. Blind A/B Protocol
+## 2. Dynamic Model Eligibility & Blind A/B Protocol
 
-- **Single-Blind Presentation:** Visitors see two side-by-side 16:9 videos labeled **Model A** and **Model B**. Video URLs use opaque ULID identifiers (`<videoId>.mp4`), and `/api/v1/battles/next` strips model names, provider IDs, and source filenames.
-- **Randomized Placement:** For every battle served, side A and side B order is chosen via an unbiased `50/50` coin flip (`crypto.randomInt(0, 2)`).
-- **Same Prompt & Cross-Model Enforcement:** Both database triggers (`trg_battles_validate_pair`) and service logic guarantee that two paired videos belong to the same `prompt_id`, belong to different `model_id`s, and never mix official (`is_demo = 0`) and demo (`is_demo = 1`) assets.
-- **Exposure Balancing:** The battle sampler prefers models with fewer scored matches and avoids repeating pairs already seen by the same voter token when unseen pairs remain.
-- **Single-Blind Disclosure:** Because project maintainers generate, render, and import videos offline, maintainers know which assets came from which model; therefore, this is a single-blind evaluation rather than strict double-blind.
+- **Catalog Intersection & Alias Review:** Contestant models must appear in both the explicit API provider catalog (excluding random auto-routers and non-text output models) and a configured Kaggle candidate leaderboard, pass an approved canonical alias review (manual > exact > safe normalized match; uncertain entries wait for human review), and pass a lightweight code-generation capability probe. **Kaggle leaderboard scores never feed into Arena Elo ratings.**
+- **Dynamic Video Pool & Fair Sampling:** Battles draw two distinct eligible models from the `ready` video pool (requiring at least `10` ready videos across `>= 2` distinct models in official mode) using coverage, newcomer, and uncertainty model weights alongside pair-repeat penalties and bounded Elo exploration. Selected videos remain in the pool for reuse, and each created battle enqueues at most one asynchronous outbox generation job when needed.
+- **Single-Blind Presentation:** Visitors see two side-by-side 16:9 videos labeled **Model A** and **Model B**. Video URLs use opaque ULID identifiers (`<videoId>.mp4`), MP4 metadata tags are stripped, and `POST /api/battles` / `GET /api/battles/:id` strip model IDs, provider IDs, generation IDs, and source filenames.
+- **Randomized Placement & Reload Persistence:** For every battle served, side A and side B order is chosen via an unbiased `50/50` coin flip, recorded in `sampling_decisions`, and preserved across page reloads via `GET /api/battles/:id`.
+- **Same Prompt & Cross-Model Enforcement:** Both database triggers (`trg_battles_validate_pair`) and service logic guarantee that two paired videos belong to the same `prompt_id` and `render_profile_version`, belong to different `model_id`s, and never mix official (`is_demo = 0`) and demo (`is_demo = 1`) assets.
+- **Retired Models:** When a model loses eligibility, new generation jobs and new battle pairings stop while all historical videos, battles, votes, and rating events remain preserved.
+- **Single-Blind Disclosure:** Because project maintainers operate generation workers and import renders, maintainers can inspect server records; therefore, this is a single-blind evaluation rather than strict double-blind.
 
 ## 3. Voting Outcomes & Elo Rating System
 

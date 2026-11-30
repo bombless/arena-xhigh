@@ -547,8 +547,8 @@ async function main() {
 
           db.prepare(
             `INSERT INTO videos (
-              id, generation_id, video_path, duration_ms, width, height, fps, sha256, file_size_bytes, renderer_version, is_eligible, is_demo, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)`,
+              id, generation_id, video_path, duration_ms, width, height, fps, sha256, file_size_bytes, renderer_version, render_profile_version, validation_status, is_eligible, is_demo, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'verified', 1, 1, ?)`,
           ).run(
             videoId,
             generationId,
@@ -560,6 +560,28 @@ async function main() {
             probed.sha256,
             probed.fileSizeBytes,
             'demo-ffmpeg-placeholder-v1',
+            config.renderProfileVersion,
+            now,
+          );
+
+          db.prepare(
+            `INSERT OR IGNORE INTO video_pool (
+              id, video_id, generation_id, canonical_model_id, prompt_version, render_profile_version,
+              status, video_hash, file_path, duration_ms, width, height, fps, is_demo, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, 1, ?)`,
+          ).run(
+            createUlid(),
+            videoId,
+            generationId,
+            modelSpec.providerModelId,
+            PROMPT_V1.version,
+            config.renderProfileVersion,
+            probed.sha256,
+            opaqueFilename,
+            probed.durationMs,
+            probed.width,
+            probed.height,
+            probed.fps,
             now,
           );
         });

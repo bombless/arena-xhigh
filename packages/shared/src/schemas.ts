@@ -1,10 +1,27 @@
 import { z } from 'zod';
-import { BATTLE_STATUSES, DATASET_SCOPES, GENERATION_STATUSES, VOTE_CHOICES } from './constants.js';
+import {
+  ALIAS_MATCH_METHODS,
+  ALIAS_REVIEW_STATUSES,
+  BATTLE_STATUSES,
+  CAPABILITY_STATUSES,
+  DATASET_SCOPES,
+  GENERATION_STATUSES,
+  JOB_STATUSES,
+  SOURCE_TYPES,
+  VIDEO_POOL_STATUSES,
+  VOTE_CHOICES,
+} from './constants.js';
 
 export const VoteChoiceSchema = z.enum(VOTE_CHOICES);
 export const BattleStatusSchema = z.enum(BATTLE_STATUSES);
 export const GenerationStatusSchema = z.enum(GENERATION_STATUSES);
 export const DatasetScopeSchema = z.enum(DATASET_SCOPES);
+export const JobStatusSchema = z.enum(JOB_STATUSES);
+export const CapabilityStatusSchema = z.enum(CAPABILITY_STATUSES);
+export const AliasMatchMethodSchema = z.enum(ALIAS_MATCH_METHODS);
+export const AliasReviewStatusSchema = z.enum(ALIAS_REVIEW_STATUSES);
+export const SourceTypeSchema = z.enum(SOURCE_TYPES);
+export const VideoPoolStatusSchema = z.enum(VIDEO_POOL_STATUSES);
 
 export const VideoSpecSchema = z.object({
   width: z.number().int().positive(),
@@ -292,3 +309,274 @@ export const CreateModelInputSchema = z.object({
   isDemo: z.boolean().default(false),
 });
 export type CreateModelInput = z.infer<typeof CreateModelInputSchema>;
+
+// =============================================================================
+// Dynamic Pool Battles & Readiness (design-details.md §11)
+// =============================================================================
+
+export const CreateBattleRequestSchema = z.object({
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
+  scope: DatasetScopeSchema.default('real'),
+  voterToken: z.string().trim().max(128).optional(),
+});
+export type CreateBattleRequest = z.infer<typeof CreateBattleRequestSchema>;
+
+/**
+ * Strictly opaque public video slot returned in Battle APIs.
+ * Must NEVER expose videoId, modelId, provider, generationId, or source paths.
+ */
+export const BattleVideoSlotSchema = z.object({
+  videoUrl: z.string(),
+  durationMs: z.number().int().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  fps: z.number().positive(),
+  isDemo: z.boolean(),
+});
+export type BattleVideoSlot = z.infer<typeof BattleVideoSlotSchema>;
+
+export const BattlePayloadSchema = z.object({
+  battleId: z.string(),
+  status: z.enum(['ready', 'voted', 'skipped', 'disabled']),
+  promptVersion: z.string(),
+  promptTitle: z.string(),
+  createdAt: z.string(),
+  completedAt: z.string().nullable(),
+  isDemo: z.boolean(),
+  videos: z.object({
+    A: BattleVideoSlotSchema,
+    B: BattleVideoSlotSchema,
+  }),
+  vote: SubmitVoteResponseSchema.nullable().optional(),
+  meta: z.object({
+    poolReadyCount: z.number().int().nonnegative(),
+    initialPoolSize: z.number().int().positive(),
+    activeModels: z.number().int().nonnegative(),
+    totalOfficialVotes: z.number().int().nonnegative(),
+    totalDemoVotes: z.number().int().nonnegative(),
+    demoAvailable: z.boolean(),
+  }),
+});
+export type BattlePayload = z.infer<typeof BattlePayloadSchema>;
+
+export const PoolNotReadyResponseSchema = z.object({
+  error: z.literal('pool_not_ready'),
+  message: z.string(),
+  retryAfterSeconds: z.number().int().positive(),
+  scope: DatasetScopeSchema,
+  meta: z.object({
+    readyVideos: z.number().int().nonnegative(),
+    requiredVideos: z.number().int().positive(),
+    distinctReadyModels: z.number().int().nonnegative(),
+    requiredDistinctModels: z.number().int().positive(),
+    pendingJobs: z.number().int().nonnegative(),
+    activeModels: z.number().int().nonnegative(),
+    totalOfficialVotes: z.number().int().nonnegative(),
+    totalDemoVotes: z.number().int().nonnegative(),
+    demoAvailable: z.boolean(),
+  }),
+});
+export type PoolNotReadyResponse = z.infer<typeof PoolNotReadyResponseSchema>;
+
+// =============================================================================
+// Admin: Model Catalog, Sources, Aliases, Jobs, Pool, Sampling & Ops
+// =============================================================================
+
+export const ModelSourceSummarySchema = z.object({
+  id: z.string(),
+  sourceType: SourceTypeSchema,
+  name: z.string(),
+  config: z.record(z.string(), z.unknown()),
+  enabled: z.boolean(),
+  lastSyncAt: z.string().nullable(),
+  lastSuccessAt: z.string().nullable(),
+  isStale: z.boolean(),
+  lastError: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type ModelSourceSummary = z.infer<typeof ModelSourceSummarySchema>;
+
+export const AliasRecordSchema = z.object({
+  id: z.string(),
+  sourceId: z.string(),
+  sourceName: z.string(),
+  sourceType: SourceTypeSchema,
+  externalModelId: z.string(),
+  externalDisplayName: z.string().nullable(),
+  canonicalModelId: z.string().nullable(),
+  matchMethod: AliasMatchMethodSchema,
+  reviewStatus: AliasReviewStatusSchema,
+  notes: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type AliasRecord = z.infer<typeof AliasRecordSchema>;
+
+export const UpdateAliasReviewSchema = z.object({
+  canonicalModelId: z.string().trim().min(1).max(200).nullable().optional(),
+  reviewStatus: AliasReviewStatusSchema,
+  matchMethod: AliasMatchMethodSchema.optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+export type UpdateAliasReview = z.infer<typeof UpdateAliasReviewSchema>;
+
+export const CatalogModelEntrySchema = z.object({
+  canonicalModelId: z.string(),
+  displayName: z.string(),
+  provider: z.string(),
+  apiModelId: z.string().nullable(),
+  entrantConfigId: z.string().nullable(),
+  apiCatalogExists: z.boolean(),
+  kaggleCandidateExists: z.boolean(),
+  aliasApproved: z.boolean(),
+  capabilityStatus: CapabilityStatusSchema,
+  capabilityCheckedAt: z.string().nullable(),
+  capabilityError: z.string().nullable(),
+  isManuallyExcluded: z.boolean(),
+  isEligible: z.boolean(),
+  eligibilityReason: z.record(z.string(), z.unknown()),
+  retiredAt: z.string().nullable(),
+  readyVideoCount: z.number().int().nonnegative(),
+  pendingJobCount: z.number().int().nonnegative(),
+  assignedBattles: z.number().int().nonnegative(),
+  completedBattles: z.number().int().nonnegative(),
+  updatedAt: z.string(),
+});
+export type CatalogModelEntry = z.infer<typeof CatalogModelEntrySchema>;
+
+export const AdminModelsResponseSchema = z.object({
+  sources: z.array(ModelSourceSummarySchema),
+  catalog: z.array(CatalogModelEntrySchema),
+  pendingAliases: z.array(AliasRecordSchema),
+  recentSyncRuns: z.array(
+    z.object({
+      id: z.string(),
+      sourceId: z.string(),
+      sourceName: z.string(),
+      startedAt: z.string(),
+      completedAt: z.string().nullable(),
+      status: z.string(),
+      recordCount: z.number().int().nonnegative(),
+      snapshotHash: z.string().nullable(),
+      errorSummary: z.string().nullable(),
+    }),
+  ),
+});
+export type AdminModelsResponse = z.infer<typeof AdminModelsResponseSchema>;
+
+export const GenerationJobRecordSchema = z.object({
+  id: z.string(),
+  requestKey: z.string(),
+  canonicalModelId: z.string(),
+  modelId: z.string().nullable(),
+  promptVersion: z.string(),
+  generationProfileId: z.string(),
+  renderProfileVersion: z.string(),
+  seed: z.number().int().nullable(),
+  generationId: z.string().nullable(),
+  status: JobStatusSchema,
+  attemptCount: z.number().int().nonnegative(),
+  maxAttempts: z.number().int().positive(),
+  nextRetryAt: z.string().nullable(),
+  leaseOwner: z.string().nullable(),
+  leaseExpiresAt: z.string().nullable(),
+  heartbeatAt: z.string().nullable(),
+  errorStage: z.string().nullable(),
+  errorCategory: z.string().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type GenerationJobRecord = z.infer<typeof GenerationJobRecordSchema>;
+
+export const PoolStatusResponseSchema = z.object({
+  config: z.object({
+    initialPoolSize: z.number().int().positive(),
+    targetPoolSize: z.number().int().positive(),
+    softPoolCap: z.number().int().positive(),
+    newVideosPerBattle: z.number().int().nonnegative(),
+    globalRenderConcurrency: z.number().int().positive(),
+    perModelGenerationConcurrency: z.number().int().positive(),
+    maxGenerationRetries: z.number().int().nonnegative(),
+    maxPendingJobs: z.number().int().positive(),
+    minimumModelBattles: z.number().int().positive(),
+    dailyJobLimit: z.number().int().positive(),
+    dailyBudgetUsd: z.number().nonnegative(),
+    generationPaused: z.boolean(),
+  }),
+  summary: z.object({
+    readyVideos: z.number().int().nonnegative(),
+    distinctReadyModels: z.number().int().nonnegative(),
+    eligibleModels: z.number().int().nonnegative(),
+    pendingJobs: z.number().int().nonnegative(),
+    activeJobs: z.number().int().nonnegative(),
+    failedJobs: z.number().int().nonnegative(),
+    todayJobsCreated: z.number().int().nonnegative(),
+    todaySpendUsd: z.number().nonnegative(),
+    diskFreeBytes: z.number().nonnegative().nullable(),
+    diskLowWarning: z.boolean(),
+  }),
+  videos: z.array(
+    z.object({
+      id: z.string(),
+      videoId: z.string(),
+      generationId: z.string(),
+      canonicalModelId: z.string(),
+      displayName: z.string().nullable(),
+      promptVersion: z.string(),
+      renderProfileVersion: z.string(),
+      status: VideoPoolStatusSchema,
+      durationMs: z.number().int().positive(),
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+      fps: z.number().positive(),
+      assignedBattleUses: z.number().int().nonnegative(),
+      completedBattleUses: z.number().int().nonnegative(),
+      createdAt: z.string(),
+    }),
+  ),
+  exposureStats: z.array(
+    z.object({
+      canonicalModelId: z.string(),
+      displayName: z.string().nullable(),
+      isEligible: z.boolean(),
+      readyVideoCount: z.number().int().nonnegative(),
+      pendingJobCount: z.number().int().nonnegative(),
+      assignedBattles: z.number().int().nonnegative(),
+      completedBattles: z.number().int().nonnegative(),
+      skippedBattles: z.number().int().nonnegative(),
+      abandonedBattles: z.number().int().nonnegative(),
+      recentCompletedBattles: z.number().int().nonnegative(),
+      lastBattleAt: z.string().nullable(),
+    }),
+  ),
+});
+export type PoolStatusResponse = z.infer<typeof PoolStatusResponseSchema>;
+
+export const SamplingAuditResponseSchema = z.object({
+  policyVersion: z.string(),
+  totalRecordedDecisions: z.number().int().nonnegative(),
+  decisions: z.array(
+    z.object({
+      id: z.string(),
+      battleId: z.string(),
+      policyVersion: z.string(),
+      modelAWeight: z.number(),
+      modelBWeight: z.number(),
+      pairRepeatCount: z.number().int().nonnegative(),
+      prngSeed: z.number().nullable(),
+      decision: z.record(z.string(), z.unknown()),
+      createdAt: z.string(),
+    }),
+  ),
+});
+export type SamplingAuditResponse = z.infer<typeof SamplingAuditResponseSchema>;
+
+export const SystemControlsUpdateSchema = z.object({
+  generationPaused: z.boolean().optional(),
+  dailyJobLimit: z.number().int().positive().optional(),
+  dailyBudgetUsd: z.number().nonnegative().optional(),
+  initialPoolSize: z.number().int().positive().optional(),
+  targetPoolSize: z.number().int().positive().optional(),
+  softPoolCap: z.number().int().positive().optional(),
+});
+export type SystemControlsUpdate = z.infer<typeof SystemControlsUpdateSchema>;

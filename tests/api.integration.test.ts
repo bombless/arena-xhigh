@@ -7,10 +7,16 @@ import {
   createOrGetModelRecord,
   createUlid,
   ensureBaselinePrompt,
+  loadConfig,
   nowIso,
   openDatabase,
 } from '@hma/api';
-import type { NextBattleResponse, SubmitVoteResponse } from '@hma/shared';
+import type {
+  BattlePayload,
+  NextBattleResponse,
+  PoolNotReadyResponse,
+  SubmitVoteResponse,
+} from '@hma/shared';
 
 function seedModelWithVideos(options: {
   databasePath: string;
@@ -23,39 +29,36 @@ function seedModelWithVideos(options: {
   const db = openDatabase({ databasePath: options.databasePath });
   try {
     const promptId = ensureBaselinePrompt(db);
-    const { id: modelId } = createOrGetModelRecord(
-      db,
-      {
-        nodeEnv: 'test',
-        port: 0,
-        host: '127.0.0.1',
-        databasePath: options.databasePath,
-        mediaDir: options.mediaDir,
-        videoBaseUrl: '/media',
-        corsOrigins: ['http://localhost:5173'],
-        voterHashSalt: 'test-salt-1234567890',
-        adminToken: 'secret-admin-token',
-        allowDemoMode: true,
-        revealAfterVote: true,
-        revealHistoryModels: true,
-        recordSkipEvents: true,
-        eloInitialRating: 1000,
-        eloKFactor: 32,
-        minSampleThreshold: 10,
-        rateLimitMax: 500,
-        rateLimitWindowMs: 60_000,
-        voteRateLimitMax: 5,
-        voteRateLimitWindowMs: 60_000,
-      },
-      {
-        provider: 'openrouter',
-        providerModelId: options.providerModelId,
-        displayName: options.displayName,
-        modelVersion: '1.0',
-        isActive: true,
-        isDemo: options.isDemo,
-      },
-    );
+    const config = loadConfig({
+      nodeEnv: 'test',
+      port: 0,
+      host: '127.0.0.1',
+      databasePath: options.databasePath,
+      mediaDir: options.mediaDir,
+      videoBaseUrl: '/media',
+      corsOrigins: ['http://localhost:5173'],
+      voterHashSalt: 'test-salt-1234567890',
+      adminToken: 'secret-admin-token',
+      allowDemoMode: true,
+      revealAfterVote: true,
+      revealHistoryModels: true,
+      recordSkipEvents: true,
+      eloInitialRating: 1000,
+      eloKFactor: 32,
+      minSampleThreshold: 10,
+      rateLimitMax: 500,
+      rateLimitWindowMs: 60_000,
+      voteRateLimitMax: 5,
+      voteRateLimitWindowMs: 60_000,
+    });
+    const { id: modelId } = createOrGetModelRecord(db, config, {
+      provider: 'openrouter',
+      providerModelId: options.providerModelId,
+      displayName: options.displayName,
+      modelVersion: '1.0',
+      isActive: true,
+      isDemo: options.isDemo,
+    });
 
     fs.mkdirSync(options.mediaDir, { recursive: true });
     const videoIds: string[] = [];
@@ -69,15 +72,42 @@ function seedModelWithVideos(options: {
 
       const now = nowIso();
       db.prepare(
-        `INSERT INTO generations (id, model_id, prompt_id, status, is_demo, created_at, rendered_at)
-         VALUES (?, ?, ?, 'rendered', ?, ?, ?)`,
-      ).run(generationId, modelId, promptId, options.isDemo ? 1 : 0, now, now);
+        `INSERT INTO generations (
+          id, model_id, prompt_id, status, is_demo, canonical_model_id, provider_model_id, prompt_version, created_at, rendered_at
+        ) VALUES (?, ?, ?, 'rendered', ?, ?, ?, 'v1.0.0', ?, ?)`,
+      ).run(
+        generationId,
+        modelId,
+        promptId,
+        options.isDemo ? 1 : 0,
+        options.providerModelId,
+        options.providerModelId,
+        now,
+        now,
+      );
 
       db.prepare(
         `INSERT INTO videos (
           id, generation_id, video_path, duration_ms, width, height, fps, sha256, file_size_bytes, renderer_version, is_eligible, is_demo, created_at
         ) VALUES (?, ?, ?, 15000, 1920, 1080, 30, ?, 64, 'hyperframes-0.10.0', 1, ?, ?)`,
       ).run(videoId, generationId, filename, `sha256-${videoId}`, options.isDemo ? 1 : 0, now);
+
+      db.prepare(
+        `INSERT INTO video_pool (
+          id, video_id, generation_id, canonical_model_id, prompt_version, render_profile_version,
+          status, video_hash, file_path, duration_ms, width, height, fps, is_demo, created_at
+        ) VALUES (?, ?, ?, ?, 'v1.0.0', ?, 'ready', ?, ?, 15000, 1920, 1080, 30, ?, ?)`,
+      ).run(
+        createUlid(),
+        videoId,
+        generationId,
+        options.providerModelId,
+        config.renderProfileVersion,
+        `sha256-${videoId}`,
+        filename,
+        options.isDemo ? 1 : 0,
+        now,
+      );
 
       videoIds.push(videoId);
     }
@@ -163,6 +193,7 @@ describe('Harmonic Mean Arena API integration', () => {
         voterHashSalt: 'integration-salt',
         adminToken: 'admin-secret',
         nodeEnv: 'test',
+        initialPoolSize: 2,
       },
     });
 
@@ -226,6 +257,7 @@ describe('Harmonic Mean Arena API integration', () => {
       adminToken: 'top-secret-admin',
       nodeEnv: 'test',
       voteRateLimitMax: 50,
+      initialPoolSize: 2,
     };
 
     const instance1 = await buildApp({ config: appConfig });
@@ -467,6 +499,146 @@ describe('Harmonic Mean Arena API integration', () => {
         await app.inject({ method: 'GET', url: '/api/v1/stats/overview?scope=real' })
       ).json();
       expect(realStats).toMatchObject({ totalVotes: 0, participatingModels: 0 });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('returns 503 pool_not_ready below initial_pool_size, supports idempotent POST /api/battles & GET /api/battles/:id restoration, and keeps videos in pool', async () => {
+    // Only 2 ready videos (< default initialPoolSize 10)
+    seedModelWithVideos({
+      databasePath: dbPath,
+      mediaDir,
+      displayName: 'Hidden Model A',
+      providerModelId: 'secret/model-a',
+      isDemo: false,
+      videoCount: 1,
+    });
+    seedModelWithVideos({
+      databasePath: dbPath,
+      mediaDir,
+      displayName: 'Hidden Model B',
+      providerModelId: 'secret/model-b',
+      isDemo: false,
+      videoCount: 1,
+    });
+
+    const { app: strictApp } = await buildApp({
+      config: {
+        databasePath: dbPath,
+        mediaDir,
+        voterHashSalt: 'strict-salt',
+        adminToken: 'strict-admin',
+        openrouterApiKey: 'sk-or-secret-never-leak',
+        nodeEnv: 'test',
+      },
+    });
+
+    try {
+      const notReadyRes = await strictApp.inject({
+        method: 'POST',
+        url: '/api/battles',
+        payload: { scope: 'real', idempotencyKey: 'create-battle-1' },
+      });
+      expect(notReadyRes.statusCode).toBe(503);
+      expect(notReadyRes.headers['retry-after']).toBe('15');
+      const notReadyBody = notReadyRes.json<PoolNotReadyResponse>();
+      expect(notReadyBody.error).toBe('pool_not_ready');
+      expect(notReadyBody.meta.readyVideos).toBe(2);
+      expect(notReadyBody.meta.requiredVideos).toBe(10);
+      expect(notReadyRes.body).not.toContain('sk-or-secret');
+      expect(notReadyRes.body).not.toContain('Hidden Model');
+    } finally {
+      await strictApp.close();
+    }
+
+    // Seed 8 more videos (total 10 across 2 models)
+    seedModelWithVideos({
+      databasePath: dbPath,
+      mediaDir,
+      displayName: 'Hidden Model A',
+      providerModelId: 'secret/model-a',
+      isDemo: false,
+      videoCount: 4,
+    });
+    seedModelWithVideos({
+      databasePath: dbPath,
+      mediaDir,
+      displayName: 'Hidden Model B',
+      providerModelId: 'secret/model-b',
+      isDemo: false,
+      videoCount: 4,
+    });
+
+    const { app, db } = await buildApp({
+      config: {
+        databasePath: dbPath,
+        mediaDir,
+        voterHashSalt: 'strict-salt',
+        adminToken: 'strict-admin',
+        openrouterApiKey: 'sk-or-secret-never-leak',
+        nodeEnv: 'test',
+      },
+    });
+
+    try {
+      // Create battle with idempotency key
+      const create1 = await app.inject({
+        method: 'POST',
+        url: '/api/battles',
+        payload: { scope: 'real', idempotencyKey: 'battle-idem-abc12345' },
+      });
+      expect(create1.statusCode).toBe(201);
+      const b1 = create1.json<BattlePayload>();
+      expect(b1.status).toBe('ready');
+      expect(b1.videos.A.videoUrl).toMatch(/^\/media\/[0-9A-Z]{26}\.mp4$/);
+      expect(b1.videos.B.videoUrl).toMatch(/^\/media\/[0-9A-Z]{26}\.mp4$/);
+      expect(create1.body).not.toContain('Hidden Model');
+      expect(create1.body).not.toContain('secret/model');
+      expect(create1.body).not.toContain('openrouter');
+      expect(create1.body).not.toContain('sk-or-secret');
+
+      // Replay same idempotency key -> returns same battle without double counting
+      const createReplay = await app.inject({
+        method: 'POST',
+        url: '/api/battles',
+        payload: { scope: 'real', idempotencyKey: 'battle-idem-abc12345' },
+      });
+      expect(createReplay.statusCode).toBe(200);
+      expect(createReplay.json<BattlePayload>().battleId).toBe(b1.battleId);
+
+      // GET /api/battles/:id restores exact same battle & A/B order without resampling
+      const restoreRes = await app.inject({
+        method: 'GET',
+        url: `/api/battles/${b1.battleId}`,
+      });
+      expect(restoreRes.statusCode).toBe(200);
+      expect(restoreRes.json<BattlePayload>()).toMatchObject({
+        battleId: b1.battleId,
+        videos: b1.videos,
+      });
+
+      // Videos remain 'ready' in video_pool after being selected
+      const poolReady = db
+        .prepare<[], { cnt: number }>(
+          "SELECT COUNT(*) AS cnt FROM video_pool WHERE is_demo = 0 AND status = 'ready'",
+        )
+        .get()!.cnt;
+      expect(poolReady).toBe(10);
+
+      // Assigned battle uses increased strictly once for the pair
+      const assignedTotal = db
+        .prepare<[], { sum: number }>(
+          'SELECT SUM(assigned_battle_uses) AS sum FROM video_pool WHERE is_demo = 0',
+        )
+        .get()!.sum;
+      expect(assignedTotal).toBe(2);
+
+      // Sampling decision was logged
+      const samplingCount = db
+        .prepare<[], { cnt: number }>('SELECT COUNT(*) AS cnt FROM sampling_decisions')
+        .get()!.cnt;
+      expect(samplingCount).toBe(1);
     } finally {
       await app.close();
     }

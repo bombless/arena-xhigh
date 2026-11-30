@@ -15,6 +15,7 @@ import type { DatasetScope } from '@hma/shared';
 import { apiClient } from './lib/api';
 import { applyTheme, getInitialTheme, getOrCreateVoterToken, type ThemeMode } from './lib/voter';
 import { ArenaView } from './components/ArenaView';
+import { AdminView } from './components/AdminView';
 import { DataView } from './components/DataView';
 import { HistoryView } from './components/HistoryView';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -22,7 +23,7 @@ import { MethodologyView } from './components/MethodologyView';
 import { StatisticsView } from './components/StatisticsView';
 import { HarmonicLogo, ScopeBadge } from './components/StatusViews';
 
-type NavTab = 'arena' | 'leaderboard' | 'stats' | 'history' | 'methodology' | 'data';
+type NavTab = 'arena' | 'leaderboard' | 'stats' | 'history' | 'methodology' | 'data' | 'admin';
 
 const NAV_ITEMS: Array<{
   id: NavTab;
@@ -45,7 +46,8 @@ function parseTabFromHash(): NavTab {
     hash === 'stats' ||
     hash === 'history' ||
     hash === 'methodology' ||
-    hash === 'data'
+    hash === 'data' ||
+    hash === 'admin'
   ) {
     return hash;
   }
@@ -248,6 +250,7 @@ export function App() {
         )}
         {activeTab === 'methodology' && <MethodologyView scope={scope} />}
         {activeTab === 'data' && <DataView scope={scope} />}
+        {activeTab === 'admin' && <AdminView />}
       </main>
 
       {/* Footer */}
@@ -257,17 +260,27 @@ export function App() {
             Harmonic Mean Arena · Independent open human-preference experiment (no official
             affiliation with Kaggle or HeyGen).
           </p>
-          <p>
-            Rendered with{' '}
-            <a
-              href="https://github.com/heygen-com/hyperframes"
-              target="_blank"
-              rel="noreferrer"
+          <p className="flex flex-wrap items-center gap-2">
+            <span>
+              Rendered with{' '}
+              <a
+                href="https://github.com/heygen-com/hyperframes"
+                target="_blank"
+                rel="noreferrer"
+                className="underline decoration-dotted underline-offset-2 hover:text-[var(--text-primary)]"
+              >
+                HyperFrames
+              </a>{' '}
+              (Apache-2.0) · SQLite + Fastify + React
+            </span>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => navigate('admin')}
               className="underline decoration-dotted underline-offset-2 hover:text-[var(--text-primary)]"
             >
-              HyperFrames
-            </a>{' '}
-            (Apache-2.0) · SQLite + Fastify + React
+              Operator Console
+            </button>
           </p>
         </div>
       </footer>

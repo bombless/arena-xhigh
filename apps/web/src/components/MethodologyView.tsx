@@ -188,6 +188,51 @@ export function MethodologyView({ scope }: { scope: DatasetScope }) {
         <div className="mb-4 flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-rose-400" />
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
+            Dynamic Video Pool, Eligibility &amp; Sampling Policy
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 text-xs leading-relaxed text-[var(--text-secondary)] md:grid-cols-3">
+          <div className="surface-elevated rounded-xl p-4">
+            <h3 className="font-semibold text-[var(--text-primary)]">
+              Catalog Intersection &amp; Alias Review
+            </h3>
+            <p className="mt-1">
+              Eligible contestants require both explicit API catalog availability (excluding random
+              auto-routers and non-text models), presence in configured Kaggle candidate sources,
+              approved canonical ID / alias mapping (no fuzzy auto-merging), and a passed
+              code-generation capability check. Kaggle rankings never feed into Arena Elo.
+            </p>
+          </div>
+          <div className="surface-elevated rounded-xl p-4">
+            <h3 className="font-semibold text-[var(--text-primary)]">
+              Fair Exposure &amp; Pool Sampling
+            </h3>
+            <p className="mt-1">
+              Battles draw two distinct eligible models from the ready video pool (initial gate: 10
+              ready videos) using coverage, newcomer, and uncertainty weights alongside pair-repeat
+              penalties and bounded Elo exploration. Selected videos stay in the pool for reuse,
+              and at most one asynchronous replenishment job is queued per created battle.
+            </p>
+          </div>
+          <div className="surface-elevated rounded-xl p-4">
+            <h3 className="font-semibold text-[var(--text-primary)]">
+              Isolated Rendering &amp; Model Retirement
+            </h3>
+            <p className="mt-1">
+              LLM source generation and HyperFrames CLI rendering run asynchronously in separate
+              stages; render retries reuse saved HTML source without re-invoking LLMs. When a model
+              loses eligibility, new jobs stop while historical videos, votes, and Elo records remain
+              intact.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="surface-card rounded-2xl p-5 sm:p-6">
+        <div className="mb-4 flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-rose-400" />
+          <h2 className="text-base font-semibold text-[var(--text-primary)]">
             Limitations, Privacy &amp; Open-Source Attribution
           </h2>
         </div>

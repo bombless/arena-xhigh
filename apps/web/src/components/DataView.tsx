@@ -104,8 +104,8 @@ export function DataView({ scope }: { scope: DatasetScope }) {
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
                   Includes prompt versions &amp; specs, model registries, video resolution/SHA-256
-                  metadata, vote records, rating events, and computed Elo leaderboard snapshot with
-                  export timestamp.
+                  metadata, battles, sampling audit decisions, source sync &amp; eligibility
+                  snapshots, vote records, rating events, and computed Elo leaderboard snapshot.
                 </p>
               </div>
 
@@ -137,6 +137,8 @@ export function DataView({ scope }: { scope: DatasetScope }) {
                   <li>video_a_id / video_b_id — Opaque video IDs</li>
                   <li>model_a_* / model_b_* — Model identities</li>
                   <li>choice — A_WIN | B_WIN | TIE | BOTH_BAD</li>
+                  <li>samplingDecisions — Weights, pair repeats &amp; PRNG seed</li>
+                  <li>modelSyncRuns / eligibilitySnapshots — Provenance hashes</li>
                   <li>sha256 — Rendered MP4 integrity hash</li>
                 </ul>
               </div>
