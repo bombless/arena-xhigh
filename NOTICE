@@ -1,0 +1,18 @@
+Harmonic Mean Arena
+Copyright 2026 Harmonic Mean Arena Contributors
+
+This project is an independent, open, reproducible human preference benchmark
+inspired by anonymous A/B video comparison workflows such as Code2Video Arena.
+Harmonic Mean Arena is NOT affiliated with, endorsed by, or sponsored by Kaggle,
+HeyGen, or any model provider.
+
+Third-Party Attribution & License Notices:
+
+1. HyperFrames (https://github.com/heygen-com/hyperframes)
+   Copyright HeyGen
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use HyperFrames except in compliance with the License.
+   You may obtain a copy of the License at:
+       http://www.apache.org/licenses/LICENSE-2.0
+   Harmonic Mean Arena uses the HyperFrames CLI for deterministic HTML-to-MP4
+   video rendering and verification in offline generation pipelines.

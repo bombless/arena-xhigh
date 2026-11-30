@@ -1,0 +1,788 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  EyeOff,
+  Film,
+  FlaskConical,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  SkipForward,
+  Sparkles,
+  ThumbsDown,
+  Scale,
+} from 'lucide-react';
+import type { AnonymousVideo, DatasetScope, SubmitVoteResponse, VoteChoice } from '@hma/shared';
+import { apiClient, ApiClientError, resolveMediaUrl } from '../lib/api';
+import { useArenaQuery } from '../lib/useArenaQuery';
+import { createIdempotencyKey } from '../lib/voter';
+import { EmptyStateCard, ErrorBanner, LoadingPanel } from './StatusViews';
+
+interface ArenaViewProps {
+  scope: DatasetScope;
+  voterToken: string;
+  onSwitchScope: (scope: DatasetScope) => void;
+  onVoteRecorded: () => void;
+  isOffline: boolean;
+}
+
+interface VideoSlotProps {
+  side: 'A' | 'B';
+  video: AnonymousVideo;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  loop: boolean;
+  playbackRate: number;
+  revealedModel?: {
+    displayName: string;
+    provider: string;
+    delta: number;
+    ratingAfter: number;
+  } | null;
+  isWinner?: boolean;
+  onEnded?: () => void;
+  onTimeUpdate?: () => void;
+  onLoadedMetadata?: () => void;
+}
+
+function VideoSlotCard({
+  side,
+  video,
+  videoRef,
+  loop,
+  playbackRate,
+  revealedModel,
+  isWinner,
+  onEnded,
+  onTimeUpdate,
+  onLoadedMetadata,
+}: VideoSlotProps) {
+  const [buffering, setBuffering] = useState(true);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const src = resolveMediaUrl(video.url);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, videoRef]);
+
+  const sideColor = side === 'A' ? 'var(--accent-a)' : 'var(--accent-b)';
+  const sideSoft = side === 'A' ? 'var(--accent-a-soft)' : 'var(--accent-b-soft)';
+
+  return (
+    <div
+      className={`surface-card overflow-hidden rounded-2xl transition-all duration-200 ${
+        isWinner ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-canvas)]' : ''
+      }`}
+      style={isWinner ? ({ '--tw-ring-color': sideColor } as React.CSSProperties) : undefined}
+    >
+      {/* Card Header */}
+      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="inline-flex h-7 min-w-[2.25rem] items-center justify-center rounded-lg px-2.5 font-mono-tabular text-xs font-bold tracking-wider"
+            style={{ backgroundColor: sideSoft, color: sideColor }}
+          >
+            MODEL {side}
+          </span>
+          {revealedModel ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-[var(--text-primary)]">
+                {revealedModel.displayName}
+              </span>
+              <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                {revealedModel.provider}
+              </span>
+              <span
+                className={`font-mono-tabular text-xs font-semibold ${
+                  revealedModel.delta > 0
+                    ? 'text-emerald-400'
+                    : revealedModel.delta < 0
+                      ? 'text-rose-400'
+                      : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {revealedModel.delta >= 0
+                  ? `+${revealedModel.delta.toFixed(1)}`
+                  : revealedModel.delta.toFixed(1)}
+                {' · '}
+                {revealedModel.ratingAfter.toFixed(0)} Elo
+              </span>
+            </div>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+              <EyeOff className="h-3.5 w-3.5" />
+              Identity hidden until vote
+            </span>
+          )}
+        </div>
+
+        <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
+          {video.width}×{video.height} · {video.fps}fps · {(video.durationMs / 1000).toFixed(1)}s
+        </span>
+      </div>
+
+      {/* Video Player Surface */}
+      <div className="relative aspect-video w-full bg-black">
+        <video
+          ref={videoRef}
+          key={src}
+          src={src}
+          controls
+          playsInline
+          preload="auto"
+          muted
+          loop={loop}
+          onCanPlay={() => setBuffering(false)}
+          onWaiting={() => setBuffering(true)}
+          onPlaying={() => setBuffering(false)}
+          onLoadedMetadata={() => {
+            setBuffering(false);
+            if (videoRef.current) {
+              videoRef.current.playbackRate = playbackRate;
+            }
+            onLoadedMetadata?.();
+          }}
+          onTimeUpdate={onTimeUpdate}
+          onEnded={onEnded}
+          onError={() => {
+            setBuffering(false);
+            setMediaError('Video stream could not be loaded.');
+          }}
+          className="h-full w-full object-contain"
+        />
+
+        {buffering && !mediaError && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 backdrop-blur-[1px]">
+            <div className="rounded-lg border border-white/15 bg-black/75 px-3 py-1.5 text-xs font-medium text-slate-200">
+              Buffering video {side}...
+            </div>
+          </div>
+        )}
+
+        {mediaError && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-950/90 p-4 text-center">
+            <p className="text-sm font-medium text-rose-300">{mediaError}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setMediaError(null);
+                setBuffering(true);
+                videoRef.current?.load();
+              }}
+              className="rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+            >
+              Reload Stream
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ArenaView({
+  scope,
+  voterToken,
+  onSwitchScope,
+  onVoteRecorded,
+  isOffline,
+}: ArenaViewProps) {
+  const {
+    data,
+    loading,
+    error: fetchError,
+    reload,
+  } = useArenaQuery(
+    () => apiClient.fetchNextBattle(scope, voterToken),
+    [scope, voterToken],
+    'Could not connect to the Arena API server.',
+  );
+
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [voteResult, setVoteResult] = useState<SubmitVoteResponse | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>('');
+  const [rubricOpen, setRubricOpen] = useState(false);
+
+  // Synchronized playback state
+  const videoARef = useRef<HTMLVideoElement | null>(null);
+  const videoBRef = useRef<HTMLVideoElement | null>(null);
+  const [isPlayingBoth, setIsPlayingBoth] = useState(false);
+  const [loop, setLoop] = useState(true);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [progressRatio, setProgressRatio] = useState(0);
+
+  const loadNextBattle = useCallback(() => {
+    setActionError(null);
+    setVoteResult(null);
+    setIsPlayingBoth(false);
+    setProgressRatio(0);
+    setIdempotencyKey('');
+    reload();
+  }, [reload]);
+
+  const togglePlayBoth = useCallback(async () => {
+    const a = videoARef.current;
+    const b = videoBRef.current;
+    if (!a && !b) return;
+
+    const currentlyPlaying = Boolean((a && !a.paused && !a.ended) || (b && !b.paused && !b.ended));
+
+    if (currentlyPlaying) {
+      a?.pause();
+      b?.pause();
+      setIsPlayingBoth(false);
+      return;
+    }
+
+    try {
+      if (a && b) {
+        const syncTarget = Math.min(a.currentTime || 0, b.currentTime || 0);
+        if (Math.abs(a.currentTime - b.currentTime) > 0.2) {
+          a.currentTime = syncTarget;
+          b.currentTime = syncTarget;
+        }
+      }
+      await Promise.all([a?.play().catch(() => undefined), b?.play().catch(() => undefined)]);
+      setIsPlayingBoth(true);
+    } catch {
+      setIsPlayingBoth(false);
+    }
+  }, []);
+
+  const restartBoth = useCallback(async () => {
+    const a = videoARef.current;
+    const b = videoBRef.current;
+    if (a) a.currentTime = 0;
+    if (b) b.currentTime = 0;
+    setProgressRatio(0);
+    await Promise.all([a?.play().catch(() => undefined), b?.play().catch(() => undefined)]);
+    setIsPlayingBoth(true);
+  }, []);
+
+  const handleScrub = (ratio: number) => {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    setProgressRatio(clamped);
+    for (const el of [videoARef.current, videoBRef.current]) {
+      if (el && Number.isFinite(el.duration) && el.duration > 0) {
+        el.currentTime = clamped * el.duration;
+      }
+    }
+  };
+
+  const handleVote = useCallback(
+    async (choice: VoteChoice) => {
+      const battle = data?.battle;
+      if (!battle || submitting || voteResult) return;
+      setSubmitting(true);
+      setActionError(null);
+      const key = idempotencyKey || createIdempotencyKey(battle.id);
+      if (!idempotencyKey) {
+        setIdempotencyKey(key);
+      }
+      try {
+        const res = await apiClient.submitVote(battle.id, {
+          choice,
+          voterToken,
+          idempotencyKey: key,
+        });
+        setVoteResult(res);
+        onVoteRecorded();
+      } catch (err) {
+        const msg =
+          err instanceof ApiClientError
+            ? err.message
+            : 'Vote submission failed. Your vote was not recorded.';
+        setActionError(msg);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [data, idempotencyKey, onVoteRecorded, submitting, voteResult, voterToken],
+  );
+
+  const handleSkip = useCallback(async () => {
+    const battle = data?.battle;
+    if (!battle || submitting || voteResult) return;
+    setSubmitting(true);
+    setActionError(null);
+    try {
+      await apiClient.skipBattle(battle.id, { voterToken });
+      loadNextBattle();
+    } catch (err) {
+      const msg = err instanceof ApiClientError ? err.message : 'Unable to skip this matchup.';
+      setActionError(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  }, [data, loadNextBattle, submitting, voteResult, voterToken]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        if (data?.battle) {
+          e.preventDefault();
+          void togglePlayBoth();
+        }
+        return;
+      }
+
+      if (e.key === 'r' || e.key === 'R') {
+        if (data?.battle) {
+          e.preventDefault();
+          void restartBoth();
+        }
+        return;
+      }
+
+      if (voteResult) {
+        if (e.key === 'n' || e.key === 'N' || e.key === 'Enter') {
+          e.preventDefault();
+          loadNextBattle();
+        }
+        return;
+      }
+
+      if (!data?.battle || submitting) return;
+
+      if (e.key === '1') {
+        e.preventDefault();
+        void handleVote('A_WIN');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        void handleVote('B_WIN');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        void handleVote('TIE');
+      } else if (e.key === '4') {
+        e.preventDefault();
+        void handleVote('BOTH_BAD');
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        void handleSkip();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    data,
+    handleSkip,
+    handleVote,
+    loadNextBattle,
+    restartBoth,
+    submitting,
+    togglePlayBoth,
+    voteResult,
+  ]);
+
+  const error = actionError ?? fetchError;
+  const cumulativeVotes =
+    scope === 'demo' ? (data?.meta.totalDemoVotes ?? 0) : (data?.meta.totalOfficialVotes ?? 0);
+
+  return (
+    <div className="space-y-5">
+      <section className="surface-card rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-xs font-medium text-[var(--text-secondary)]">
+                Prompt {data?.battle?.promptVersion ?? 'v1.0.0'}
+              </span>
+              <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-xs text-[var(--text-muted)]">
+                H(a, b) = 2ab / (a + b)
+              </span>
+              <span className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono-tabular text-xs text-[var(--text-muted)]">
+                {cumulativeVotes} {scope === 'demo' ? 'demo' : 'official'} votes
+              </span>
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-2xl">
+              {data?.battle?.promptTitle ?? 'Geometric Explanation of the Harmonic Mean'}
+            </h1>
+            <p className="max-w-3xl text-sm leading-relaxed text-[var(--text-secondary)]">
+              Watch both anonymous HyperFrames animations carefully and judge which video more
+              accurately, clearly, and intuitively explains why{' '}
+              <span className="font-mono-tabular text-[var(--text-primary)]">
+                H(a, b) = 2ab / (a + b)
+              </span>{' '}
+              arises geometrically.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setRubricOpen((prev) => !prev)}
+            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            Evaluation Criteria
+            {rubricOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+
+        {rubricOpen && (
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[var(--border-hairline)] pt-4 text-xs text-[var(--text-secondary)] sm:grid-cols-2 lg:grid-cols-4">
+            <div className="surface-elevated rounded-xl p-3">
+              <div className="font-semibold text-[var(--text-primary)]">
+                1. Mathematical Accuracy
+              </div>
+              <p className="mt-1 leading-relaxed">
+                Are variables a &gt; 0, b &gt; 0, labels, and final formula 2ab/(a+b) strictly
+                correct?
+              </p>
+            </div>
+            <div className="surface-elevated rounded-xl p-3">
+              <div className="font-semibold text-[var(--text-primary)]">
+                2. Geometric Faithfulness
+              </div>
+              <p className="mt-1 leading-relaxed">
+                Do drawn segment lengths and proportions genuinely match the labeled values?
+              </p>
+            </div>
+            <div className="surface-elevated rounded-xl p-3">
+              <div className="font-semibold text-[var(--text-primary)]">3. Stepwise Insight</div>
+              <p className="mt-1 leading-relaxed">
+                Does motion connect the geometric construction to the algebraic derivation rather
+                than only displaying text?
+              </p>
+            </div>
+            <div className="surface-elevated rounded-xl p-3">
+              <div className="font-semibold text-[var(--text-primary)]">4. Pacing & Legibility</div>
+              <p className="mt-1 leading-relaxed">
+                Are text overlaps avoided, equations readable, and transitions clean across 15s?
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {error && <ErrorBanner isOffline={isOffline} message={error} onRetry={loadNextBattle} />}
+
+      {loading && <LoadingPanel label="Selecting a randomized anonymous matchup..." />}
+
+      {!loading && !fetchError && data && !data.battle && (
+        <EmptyStateCard
+          icon={<Film className="h-6 w-6" />}
+          title={
+            scope === 'real' ? 'No Official Model Renders Ready Yet' : 'Demo Sandbox Is Not Seeded'
+          }
+          description={
+            data.emptyReason ??
+            'Import at least two distinct active models with HyperFrames-rendered MP4s for the active prompt to begin blind voting.'
+          }
+          action={
+            <>
+              {scope === 'real' && data.meta.demoAvailable && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchScope('demo')}
+                  className="inline-flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-sm font-medium text-amber-300 transition hover:bg-amber-500/25"
+                >
+                  <FlaskConical className="h-4 w-4" />
+                  Preview Demo Sandbox ({data.meta.totalDemoVotes} demo votes)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={loadNextBattle}
+                className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)]"
+              >
+                Refresh Pool
+              </button>
+            </>
+          }
+        />
+      )}
+
+      {!loading && data?.battle && (
+        <>
+          <div className="surface-card flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void togglePlayBoth()}
+                className="inline-flex items-center gap-2 rounded-lg bg-teal-500/15 px-3 py-1.5 text-xs font-semibold text-teal-300 transition hover:bg-teal-500/25 focus:outline-none focus:ring-2 focus:ring-teal-400/50"
+              >
+                {isPlayingBoth ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                {isPlayingBoth ? 'Pause Both' : 'Play Both'}
+                <kbd className="hidden rounded border border-current/25 px-1 text-[10px] sm:inline">
+                  Space
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void restartBoth()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Sync Restart
+                <kbd className="hidden rounded border border-[var(--border-hairline)] px-1 text-[10px] sm:inline">
+                  R
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLoop((v) => !v)}
+                aria-pressed={loop}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  loop
+                    ? 'border-teal-500/40 bg-teal-500/10 text-teal-300'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+                Loop
+              </button>
+            </div>
+
+            <div className="flex flex-1 items-center gap-3 sm:max-w-xs">
+              <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">Sync</span>
+              <input
+                type="range"
+                aria-label="Synchronized video scrubber"
+                min={0}
+                max={1000}
+                value={Math.round(progressRatio * 1000)}
+                onChange={(e) => handleScrub(Number(e.target.value) / 1000)}
+                className="h-1.5 w-full cursor-pointer accent-teal-400"
+              />
+              <select
+                aria-label="Playback speed"
+                value={playbackRate}
+                onChange={(e) => setPlaybackRate(Number(e.target.value))}
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 py-1 font-mono-tabular text-xs text-[var(--text-secondary)]"
+              >
+                <option value={0.75}>0.75x</option>
+                <option value={1}>1.0x</option>
+                <option value={1.25}>1.25x</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            <VideoSlotCard
+              key={data.battle.videoA.id}
+              side="A"
+              video={data.battle.videoA}
+              videoRef={videoARef}
+              loop={loop}
+              playbackRate={playbackRate}
+              isWinner={voteResult?.choice === 'A_WIN'}
+              revealedModel={
+                voteResult?.reveal
+                  ? {
+                      displayName: voteResult.reveal.modelA.displayName,
+                      provider: voteResult.reveal.modelA.provider,
+                      delta: voteResult.reveal.deltaA,
+                      ratingAfter: voteResult.reveal.ratingAfterA,
+                    }
+                  : null
+              }
+              onTimeUpdate={() => {
+                const el = videoARef.current;
+                if (el && Number.isFinite(el.duration) && el.duration > 0) {
+                  setProgressRatio(el.currentTime / el.duration);
+                }
+              }}
+              onEnded={() => {
+                if (!loop) setIsPlayingBoth(false);
+              }}
+            />
+
+            <VideoSlotCard
+              key={data.battle.videoB.id}
+              side="B"
+              video={data.battle.videoB}
+              videoRef={videoBRef}
+              loop={loop}
+              playbackRate={playbackRate}
+              isWinner={voteResult?.choice === 'B_WIN'}
+              revealedModel={
+                voteResult?.reveal
+                  ? {
+                      displayName: voteResult.reveal.modelB.displayName,
+                      provider: voteResult.reveal.modelB.provider,
+                      delta: voteResult.reveal.deltaB,
+                      ratingAfter: voteResult.reveal.ratingAfterB,
+                    }
+                  : null
+              }
+              onEnded={() => {
+                if (!loop) setIsPlayingBoth(false);
+              }}
+            />
+          </div>
+
+          {voteResult ? (
+            <section
+              aria-live="polite"
+              className="surface-card rounded-2xl border-emerald-500/35 bg-emerald-500/8 p-5 sm:p-6"
+            >
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <div className="rounded-xl bg-emerald-500/15 p-2.5 text-emerald-400">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                        Vote Recorded ({voteResult.choice.replace('_', ' ')})
+                      </h3>
+                      {voteResult.isDemo && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                          Demo Sandbox
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                      {voteResult.eloUpdated
+                        ? 'Model Elo ratings and event log have been updated atomically in SQLite.'
+                        : 'Recorded as Both Bad — counted in quality statistics without updating Elo tie ratings.'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={loadNextBattle}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-300"
+                >
+                  Next Battle
+                  <ArrowRight className="h-4 w-4" />
+                  <kbd className="rounded bg-black/15 px-1.5 py-0.5 font-mono-tabular text-[11px]">
+                    N
+                  </kbd>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section className="surface-card rounded-2xl p-4 sm:p-5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleVote('A_WIN')}
+                  className="group flex items-center justify-between rounded-xl border border-teal-500/35 bg-teal-500/10 px-4 py-3.5 text-left transition hover:border-teal-400 hover:bg-teal-500/18 focus:outline-none focus:ring-2 focus:ring-teal-400/50 disabled:opacity-50"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                      Model A is Better
+                    </div>
+                    <div className="mt-0.5 text-xs text-teal-300/90">Left / Top animation</div>
+                  </div>
+                  <kbd className="rounded-md border border-teal-400/30 bg-teal-500/15 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-teal-300">
+                    1
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleVote('B_WIN')}
+                  className="group flex items-center justify-between rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3.5 text-left transition hover:border-amber-400 hover:bg-amber-500/18 focus:outline-none focus:ring-2 focus:ring-amber-400/50 disabled:opacity-50"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--text-primary)]">
+                      Model B is Better
+                    </div>
+                    <div className="mt-0.5 text-xs text-amber-300/90">Right / Bottom animation</div>
+                  </div>
+                  <kbd className="rounded-md border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-amber-300">
+                    2
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleVote('TIE')}
+                  className="group flex items-center justify-between rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-4 py-3.5 text-left transition hover:border-indigo-400 hover:bg-indigo-500/18 focus:outline-none focus:ring-2 focus:ring-indigo-400/50 disabled:opacity-50"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                      <Scale className="h-4 w-4 text-indigo-400" />
+                      Tie (Both Good)
+                    </div>
+                    <div className="mt-0.5 text-xs text-indigo-300/90">Equal quality (0.5 Elo)</div>
+                  </div>
+                  <kbd className="rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-indigo-300">
+                    3
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleVote('BOTH_BAD')}
+                  className="group flex items-center justify-between rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 text-left transition hover:border-rose-400 hover:bg-rose-500/18 focus:outline-none focus:ring-2 focus:ring-rose-400/50 disabled:opacity-50"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+                      <ThumbsDown className="h-4 w-4 text-rose-400" />
+                      Both Bad
+                    </div>
+                    <div className="mt-0.5 text-xs text-rose-300/90">
+                      Tracked, no Elo tie update
+                    </div>
+                  </div>
+                  <kbd className="rounded-md border border-rose-400/30 bg-rose-500/15 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-rose-300">
+                    4
+                  </kbd>
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hairline)] pt-3 text-xs text-[var(--text-muted)]">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-3.5 w-3.5 text-teal-400" />
+                  <span>
+                    Battle ID:{' '}
+                    <span className="font-mono-tabular">{data.battle.id.slice(-10)}</span> · Sides A
+                    &amp; B are randomized per matchup.
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSkip()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Skip This Matchup
+                  <kbd className="rounded border border-[var(--border-hairline)] px-1 text-[10px]">
+                    S
+                  </kbd>
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

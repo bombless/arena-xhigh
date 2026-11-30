@@ -1,0 +1,6 @@
+dist/
+node_modules/
+data/
+coverage/
+pnpm-lock.yaml
+harmonic-mean-arena-design.md
